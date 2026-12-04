@@ -56,11 +56,12 @@ impl Pid {
     }
 
     pub fn integral(&mut self, error: f32) -> f32 {
-        self.integral += error * DT;
+        self.integral += self.config.ki * error * DT;
         self.integral = self
             .integral
             .clamp(-self.config.integral_limit, self.config.integral_limit);
-        self.config.ki * self.integral
+        //self.config.ki * self.integral
+        self.integral
     }
 
     pub fn derivitive(&mut self, meas: f32) -> f32 {

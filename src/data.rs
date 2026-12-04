@@ -3,14 +3,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::pid::PidConfig;
 
+//#[derive(Serialize, Deserialize, Debug)]
+//pub enum Frame {
+//    Telemetry(TelemetryPacket),
+//    Control(ControlPacket),
+//    PidConfig(PidConfig),
+//    None,
+//    Invalid,
+//    Timeout,
+//}
+
 #[derive(Serialize, Deserialize, Debug)]
-pub enum PayloadData {
+pub enum Frame {
     Telemetry(TelemetryPacket),
     Control(ControlPacket),
-    PidConfig(PidConfig),
+    Config(CraftConfig),
     None,
     Invalid,
     Timeout,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct CraftConfig {
+    pub pid: PidConfig,
+    pub trim_roll: f32,
+    pub trim_pitch: f32,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -33,9 +50,9 @@ pub struct ControlPacket {
  * [0] = kind/id (0xC1)
  * [2]
  * */
-pub fn encode_packet(p: PayloadData) -> [u8; 8] {
+pub fn encode_packet(p: Frame) -> [u8; 8] {
     match p {
-        PayloadData::Control(data) => {
+        Frame::Control(data) => {
             let mut p = [0u8; 8];
 
             p[0] = 0xC1;
@@ -47,7 +64,7 @@ pub fn encode_packet(p: PayloadData) -> [u8; 8] {
             let yaw = p[7..8].copy_from_slice(&((data.yaw) as u8).to_le_bytes());
             p
         }
-        PayloadData::Telemetry(data) => {
+        Frame::Telemetry(data) => {
             // Telemetry packet
             let mut p = [0u8; 8];
             p[0] = 0xC2;
@@ -56,14 +73,15 @@ pub fn encode_packet(p: PayloadData) -> [u8; 8] {
             let pitch = p[4..6].copy_from_slice(&((data.pitch * 1000.) as i16).to_le_bytes());
             p
         }
-        PayloadData::PidConfig(data) => {
+        Frame::Config(data) => {
             let mut p = [0u8; 8];
+            let pid = data.pid;
 
             p[0] = 0xC3;
 
-            let kp = p[1..3].copy_from_slice(&((data.kp * 1000.) as i16).to_le_bytes());
-            let ki = p[3..5].copy_from_slice(&((data.ki * 1000.) as i16).to_le_bytes());
-            let kd = p[5..7].copy_from_slice(&((data.kd * 1000.) as i16).to_le_bytes());
+            let kp = p[1..3].copy_from_slice(&((pid.kp * 1000.) as i16).to_le_bytes());
+            let ki = p[3..5].copy_from_slice(&((pid.ki * 1000.) as i16).to_le_bytes());
+            let kd = p[5..7].copy_from_slice(&((pid.kd * 1000.) as i16).to_le_bytes());
             p
         }
         _ => {
@@ -74,9 +92,9 @@ pub fn encode_packet(p: PayloadData) -> [u8; 8] {
     }
 }
 
-pub fn decode_packet(p: &[u8]) -> Result<PayloadData, PayloadData> {
+pub fn decode_packet(p: &[u8]) -> Result<Frame, Frame> {
     if p.len() < 8 && !(p[0] == 0xC1 || p[0] == 0xC2 || p[0] == 0xC3 || p[0] == 0xC4) {
-        return Ok(PayloadData::None);
+        return Ok(Frame::None);
     }
 
     let kind = p[0]; // 0xC1, 0xC2, 0xC3
@@ -90,7 +108,7 @@ pub fn decode_packet(p: &[u8]) -> Result<PayloadData, PayloadData> {
             let y = i16::from_le_bytes([p[4], p[5]]);
             let throttle = u8::from_le_bytes([p[6]]);
             let yaw = u8::from_le_bytes([p[7]]);
-            Ok(PayloadData::Control(ControlPacket {
+            Ok(Frame::Control(ControlPacket {
                 seq,
                 x: x as f32 / 10.,
                 y: y as f32 / 10.,
@@ -104,7 +122,7 @@ pub fn decode_packet(p: &[u8]) -> Result<PayloadData, PayloadData> {
             let roll = i16::from_le_bytes([p[2], p[3]]);
             let pitch = i16::from_le_bytes([p[4], p[5]]);
 
-            Ok(PayloadData::Telemetry(TelemetryPacket {
+            Ok(Frame::Telemetry(TelemetryPacket {
                 roll: roll as f32 / 1000.,
                 pitch: pitch as f32 / 1000.,
                 seq,
@@ -116,17 +134,21 @@ pub fn decode_packet(p: &[u8]) -> Result<PayloadData, PayloadData> {
             let ki = i16::from_le_bytes([p[3], p[4]]);
             let kd = i16::from_le_bytes([p[5], p[6]]);
 
-            Ok(PayloadData::PidConfig(PidConfig {
-                kp: kp as f32 / 1000.,
-                ki: ki as f32 / 1000.,
-                kd: kd as f32 / 1000.,
+            Ok(Frame::Config(CraftConfig {
+                pid: PidConfig {
+                    kp: kp as f32 / 1000.,
+                    ki: ki as f32 / 1000.,
+                    kd: kd as f32 / 1000.,
 
-                // these arent being counted when sent
-                integral_limit: 0.,
-                output_limit: 0.,
-                d_alpha: 0.,
+                    // these arent being counted when sent
+                    integral_limit: 0.,
+                    output_limit: 0.,
+                    d_alpha: 0.,
+                },
+                trim_pitch: 0.,
+                trim_roll: 0.,
             }))
         }
-        _ => Err(PayloadData::Invalid),
+        _ => Err(Frame::Invalid),
     }
 }

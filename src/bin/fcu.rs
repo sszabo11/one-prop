@@ -53,8 +53,10 @@ use mpu6050_dmp::yaw_pitch_roll::YawPitchRoll;
 use num_traits::float::FloatCore;
 use one_prop::cmd::{ControlCommand, decode_command};
 use one_prop::controls::Controls;
-use one_prop::data::PayloadData::Telemetry;
-use one_prop::data::{ControlPacket, PayloadData, TelemetryPacket, decode_packet, encode_packet};
+use one_prop::data::Frame::Telemetry;
+use one_prop::data::{
+    ControlPacket, CraftConfig, Frame, TelemetryPacket, decode_packet, encode_packet,
+};
 use one_prop::inputs::{Actuators, setup_actuators};
 use one_prop::motor::{set_esc_throttle, set_esc_throttle2};
 use one_prop::pid::{Pid, PidConfig};
@@ -69,7 +71,7 @@ const CONNECTIONS_MAX: usize = 1;
 const L2CAP_CHANNELS_MAX: usize = 1;
 
 static CONTROLS: Signal<CriticalSectionRawMutex, Controls> = Signal::new();
-static PID_CONFIG: Signal<CriticalSectionRawMutex, PidConfig> = Signal::new();
+static CONFIG: ChannelSync<CriticalSectionRawMutex, CraftConfig, 8> = ChannelSync::new();
 static TELEMETERY: Watch<CriticalSectionRawMutex, Telemetery, 2> = Watch::new();
 static HSTIMER0: StaticCell<ledc::timer::Timer<'static, HighSpeed>> = StaticCell::new();
 static LSTIMER0: StaticCell<ledc::timer::Timer<'static, LowSpeed>> = StaticCell::new();
@@ -231,8 +233,8 @@ async fn main(spawner: Spawner) -> ! {
         .expect("Failed to set esp now channel");
 
     //let peer_mac = [0x68, 0xfe, 0x71, 0x12, 0x65, 0x3c];
-    //let peer_mac = [0x20, 0x50, 0x0d, 0x4d, 0x3b, 0x10];
-    let peer_mac = [0x1c, 0x8f, 0x57, 0x2f, 0xcd, 0x10];
+    let peer_mac = [0x20, 0x50, 0x0d, 0x4d, 0x3b, 0x10];
+    //let peer_mac = [0x1c, 0x8f, 0x57, 0x2f, 0xcd, 0x10];
     // this is 3b 10
 
     log::info!("sending to : '0x3c");
@@ -253,34 +255,34 @@ async fn main(spawner: Spawner) -> ! {
 
     spawner.spawn(receive_cmds(receiver).unwrap());
 
-    let mut pid_config = PidConfig {
-        kp: 0.05,
-        ki: 0.0,
-        kd: 0.0,
-        integral_limit: 0.2,
-        output_limit: 1.,
-        d_alpha: 0.3,
-    };
+    //let mut pid_config = PidConfig {
+    //    kp: 0.05,
+    //    ki: 0.0,
+    //    kd: 0.0,
+    //    integral_limit: 0.2,
+    //    output_limit: 1.,
+    //    d_alpha: 0.3,
+    //};
 
-    let deadline = Instant::now() + Duration::from_secs(3);
+    //let deadline = Instant::now() + Duration::from_secs(3);
 
-    while Instant::now() < deadline {
-        log::info!("Waiting for PID config...");
+    //while Instant::now() < deadline {
+    //    log::info!("Waiting for PID config...");
 
-        if let Some(config) = PID_CONFIG.try_take() {
-            log::info!("Reading Pid config from signal");
-            pid_config = config
-        }
-        Timer::after(Duration::from_millis(10)).await;
-    }
-    log::info!(
-        "Loaded pid config: kp: {} | ki: {} | kd: {}",
-        pid_config.kp,
-        pid_config.ki,
-        pid_config.kd,
-    );
+    //    if let Ok(config) = CONFIG.try_receive() {
+    //        log::info!("Reading Pid config from signal");
+    //        pid_config = config.pid
+    //    }
+    //    Timer::after(Duration::from_millis(10)).await;
+    //}
+    //log::info!(
+    //    "Loaded pid config: kp: {} | ki: {} | kd: {}",
+    //    pid_config.kp,
+    //    pid_config.ki,
+    //    pid_config.kd,
+    //);
 
-    spawner.spawn(control_task(actuators, pid_config).unwrap());
+    spawner.spawn(control_task(actuators).unwrap());
     spawner.spawn(transmit_tlm(sender).unwrap());
     spawner.spawn(read_imu(mpu).unwrap());
 
@@ -303,7 +305,7 @@ async fn receive_cmds(mut esp_now: EspNowReceiver) {
                 log::info!("Received to PEER: {:?}", p);
 
                 match p {
-                    PayloadData::Control(c) => {
+                    Frame::Control(c) => {
                         CONTROLS.signal(Controls {
                             x: c.x / 2.,
                             y: c.y / 2.,
@@ -311,8 +313,8 @@ async fn receive_cmds(mut esp_now: EspNowReceiver) {
                             yaw: c.yaw,
                         });
                     }
-                    PayloadData::PidConfig(config) => {
-                        PID_CONFIG.signal(config);
+                    Frame::Config(config) => {
+                        CONFIG.send(config).await;
                     }
                     _ => {}
                 };
@@ -364,8 +366,8 @@ async fn transmit_tlm(mut esp_now: EspNowSender) {
     let mut seq: u8 = 0;
 
     //let peer_mac = [0x68, 0xfe, 0x71, 0x12, 0x65, 0x3c];
-    //let peer_mac = [0x20, 0x50, 0x0d, 0x4d, 0x3b, 0x10];
-    let peer_mac = [0x1c, 0x8f, 0x57, 0x2f, 0xcd, 0x10];
+    let peer_mac = [0x20, 0x50, 0x0d, 0x4d, 0x3b, 0x10];
+    //let peer_mac = [0x1c, 0x8f, 0x57, 0x2f, 0xcd, 0x10];
     // this is 65 3c
     let mut ticker = Ticker::every(Duration::from_hz(20));
 
@@ -382,7 +384,7 @@ async fn transmit_tlm(mut esp_now: EspNowSender) {
         match esp_now
             .send_async(
                 &peer_mac,
-                &encode_packet(PayloadData::Telemetry(TelemetryPacket {
+                &encode_packet(Frame::Telemetry(TelemetryPacket {
                     seq,
                     roll: telemetry.roll,
                     pitch: telemetry.pitch,
@@ -402,7 +404,7 @@ async fn transmit_tlm(mut esp_now: EspNowSender) {
 }
 
 #[embassy_executor::task]
-async fn control_task(mut actuators: Actuators, pid_config: PidConfig) {
+async fn control_task(mut actuators: Actuators) {
     let mut latest = Controls::default();
     let mut ticker = Ticker::every(Duration::from_hz(50));
     let max_duty_cycle = actuators.x.max_duty_cycle() as u32;
@@ -419,6 +421,9 @@ async fn control_task(mut actuators: Actuators, pid_config: PidConfig) {
     let mut rec = TELEMETERY
         .receiver()
         .expect("Failed to get telemetry receiver");
+    let mut pid_config = PidConfig::default();
+    let mut trim_roll = 0.;
+    let mut trim_pitch = 0.;
 
     let mut pid_x = Pid::new(pid_config);
     let mut pid_y = Pid::new(pid_config);
@@ -427,19 +432,32 @@ async fn control_task(mut actuators: Actuators, pid_config: PidConfig) {
     let mut last_ctrl = Instant::now();
 
     loop {
+        if let Ok(c) = CONFIG.try_receive() {
+            if c.pid.kp != pid_config.kp || c.pid.ki != pid_config.ki || c.pid.kd != pid_config.kd {
+                pid_x.config = c.pid;
+                pid_y.config = c.pid;
+                log::info!("chaning pid");
+            }
+            trim_roll = c.trim_roll;
+            trim_pitch = c.trim_pitch;
+        }
         if let Some(c) = CONTROLS.try_take() {
             latest = c;
             last_ctrl = Instant::now();
         }
         if last_ctrl.elapsed() > Duration::from_millis(250) {
             latest.throttle = 0.;
+            latest.x = 0.;
+            latest.y = 0.;
+            pid_x.reset();
+            pid_y.reset();
         }
         if let Some(t) = rec.try_get() {
             imu = t
         }
 
-        let roll = -imu.roll * 57.2958;
-        let pitch = imu.pitch * 57.2958;
+        let roll = imu.roll * 57.2958 + trim_roll;
+        let pitch = imu.pitch * 57.2958 + trim_pitch;
         let pred_x = pid_x.update(latest.x / 5., roll);
         let pred_y = pid_y.update(latest.y / 5., pitch);
         log::info!("roll: {} | pitch: {}", roll, pitch);

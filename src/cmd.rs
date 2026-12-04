@@ -17,30 +17,30 @@ pub enum ControlCommand {
     Pitch(f32),
     Yaw(f32),
     Throttle(f32),
-    Pid(f32, f32, f32),
+    Config(f32, f32, f32, f32, f32),
     None,
 }
 
 pub fn decode_command(raw: &[u8]) -> Option<ControlCommand> {
-    //println!("b: {:?}", raw);
+    println!("b: {:?}", raw);
     let s = str::from_utf8(raw).ok()?.trim();
     if s.is_empty() {
         return Some(ControlCommand::None);
     };
-    //println!("decode: {}", s);
+    println!("decode: {}", s);
 
     let mut parts = s.split_whitespace();
     let key = parts.next()?;
     let val_str = parts.next()?;
     let val: f32 = val_str.parse().ok()?;
 
-    //println!("key: {} | val: {}", key, val);
+    println!("key: {} | val: {}", key, val);
     let cmd = match key.trim() {
         "BANK" => ControlCommand::Bank(val),
         "PITCH" => ControlCommand::Pitch(val),
         "YAW" => ControlCommand::Yaw(val),
         "THROTTLE" => ControlCommand::Throttle(val),
-        "PID" => {
+        "CONFIG" => {
             let mut parts = s.split_whitespace();
             let _key = parts.next()?;
             let kp_str = parts.next()?;
@@ -51,8 +51,14 @@ pub fn decode_command(raw: &[u8]) -> Option<ControlCommand> {
 
             let kd_str = parts.next()?;
             let kd: f32 = kd_str.parse().ok()?;
-            //log::info!("raw: {}", s);
-            //log::info!("parts: {:?}, kp: {}, ki: {}, kd: {}", parts, kp, ki, kd);
+
+            let trim_roll_str = parts.next()?;
+            let trim_roll: f32 = trim_roll_str.parse().ok()?;
+
+            let trim_pitch_str = parts.next()?;
+            let trim_pitch: f32 = trim_pitch_str.parse().ok()?;
+            log::info!("raw: {}", s);
+            log::info!("parts: {:?}, kp: {}, ki: {}, kd: {}", parts, kp, ki, kd);
             //log::info!(
             //    "parts str: {:?}, kp: {}, ki: {}, kd: {}",
             //    parts,
@@ -61,7 +67,7 @@ pub fn decode_command(raw: &[u8]) -> Option<ControlCommand> {
             //    kd_str
             //);
 
-            ControlCommand::Pid(kp, ki, kd)
+            ControlCommand::Config(kp, ki, kd, trim_roll, trim_pitch)
         }
         _ => ControlCommand::None,
     };
