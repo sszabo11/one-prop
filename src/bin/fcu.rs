@@ -434,8 +434,22 @@ async fn control_task(mut actuators: Actuators) {
     loop {
         if let Ok(c) = CONFIG.try_receive() {
             if c.pid.kp != pid_config.kp || c.pid.ki != pid_config.ki || c.pid.kd != pid_config.kd {
-                pid_x.config = c.pid;
-                pid_y.config = c.pid;
+                pid_x.config = PidConfig {
+                    kp: c.pid.kp,
+                    ki: c.pid.ki,
+                    kd: c.pid.kd,
+                    integral_limit: pid_x.config.integral_limit,
+                    d_alpha: pid_x.config.d_alpha,
+                    output_limit: pid_x.config.output_limit,
+                };
+                pid_y.config = PidConfig {
+                    kp: c.pid.kp,
+                    ki: c.pid.ki,
+                    kd: c.pid.kd,
+                    integral_limit: pid_y.config.integral_limit,
+                    d_alpha: pid_y.config.d_alpha,
+                    output_limit: pid_x.config.output_limit,
+                };
                 log::info!("chaning pid");
             }
             trim_roll = c.trim_roll;
@@ -445,22 +459,23 @@ async fn control_task(mut actuators: Actuators) {
             latest = c;
             last_ctrl = Instant::now();
         }
-        if last_ctrl.elapsed() > Duration::from_millis(250) {
-            latest.throttle = 0.;
-            latest.x = 0.;
-            latest.y = 0.;
-            pid_x.reset();
-            pid_y.reset();
-        }
+        //if last_ctrl.elapsed() > Duration::from_millis(250) {
+        //    log::warn!("No ctrl command in 250ms, throttle off");
+        //    latest.throttle = 0.;
+        //    latest.x = 0.;
+        //    latest.y = 0.;
+        //    pid_x.reset();
+        //    pid_y.reset();
+        //}
         if let Some(t) = rec.try_get() {
             imu = t
         }
 
         let roll = imu.roll * 57.2958 + trim_roll;
-        let pitch = imu.pitch * 57.2958 + trim_pitch;
+        let pitch = -imu.pitch * 57.2958 + trim_pitch;
         let pred_x = pid_x.update(latest.x / 5., roll);
         let pred_y = pid_y.update(latest.y / 5., pitch);
-        log::info!("roll: {} | pitch: {}", roll, pitch);
+        //log::info!("roll: {} | pitch: {}", roll, pitch);
 
         let angle_x = 30. * pred_x;
         let angle_y = 30. * pred_y;
@@ -471,11 +486,12 @@ async fn control_task(mut actuators: Actuators) {
         let duty_y = duty_from_bank_angle(angle_y, min_duty, duty_gap);
         let _ = actuators.y.set_duty_cycle(duty_y);
 
-        if latest.throttle < 4. {
-            latest.throttle = 0.;
-            //pid_x.reset();
-            //pid_y.reset();
-        }
+        //if latest.throttle < 4. {
+        //    log::info!("throttle 0. reset");
+        //    latest.throttle = 0.;
+        //    pid_x.reset();
+        //    pid_y.reset();
+        //}
         let raw = (latest.throttle / 100.) * 4095.;
         let pulse_us: u32 = 1000 + (raw as u32 * 1000) / 4095;
         let pulse_us: u32 = pulse_us.clamp(1000, 2000);

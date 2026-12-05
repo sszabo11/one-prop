@@ -145,7 +145,7 @@ pub async fn rec_telemetery(mut esp_now: EspNowReceiver) {
                 let data = res.data();
                 let p = decode_packet(data).unwrap();
 
-                log::info!("rec: {:?}", &p);
+                //log::info!("rec: {:?}", &p);
                 TELEMENTARY.signal(p);
             }
             Err(err) => {
@@ -220,12 +220,19 @@ pub async fn transmit_data(mut esp_now: EspNowSender, peer_mac: [u8; 6]) {
 
     loop {
         // Config takes priority when one is pending
-        let frame = match CONFIG.try_receive() {
-            Ok(cfg) => cfg,
-            Err(_) => CONTROLS.wait().await,
+        //let frame = match CONFIG.try_receive() {
+        //    Ok(cfg) => cfg,
+        //    Err(_) => CONTROLS.wait().await,
+        //};
+        let frame = match select(CONFIG.receive(), CONTROLS.wait()).await {
+            Either::First(cfg) => cfg,
+            Either::Second(ctrl) => ctrl,
         };
+        log::info!("frame: {:?}", frame);
 
-        match esp_now.send_async(&peer_mac, &encode_packet(frame)).await {
+        let packet = &encode_packet(frame);
+        log::info!("packet: {} bytes: {:?}", packet.len(), &packet[..]);
+        match esp_now.send_async(&peer_mac, packet).await {
             Ok(_) => log::info!("Sent!"),
             Err(err) => log::warn!("Send err: {:?}", err),
         }
@@ -272,7 +279,6 @@ pub async fn send_uart(mut uart: UartTx<'static, Async>) {
 
 #[embassy_executor::task]
 pub async fn read_uart(mut uart: UartRx<'static, Async>) {
-    let mut ticker = Ticker::every(Duration::from_hz(50));
     let mut buf = [0u8; 32];
     let mut y = 0.;
     let mut x = 0.;
@@ -319,7 +325,7 @@ pub async fn read_uart(mut uart: UartRx<'static, Async>) {
                                             kp,
                                             ki,
                                             kd,
-                                            integral_limit: 0.,
+                                            integral_limit: 0.2,
                                             output_limit: 1.,
                                             d_alpha: 0.2,
                                         };
@@ -345,7 +351,8 @@ pub async fn read_uart(mut uart: UartRx<'static, Async>) {
                 };
                 if pid_changed {
                     let v = Frame::Config(config);
-                    CONFIG.send(v);
+                    log::info!("v: {:?}", v);
+                    CONFIG.send(v).await;
                 };
                 seq = seq.wrapping_add(1);
             }
@@ -354,6 +361,5 @@ pub async fn read_uart(mut uart: UartRx<'static, Async>) {
                 line.clear();
             }
         }
-        ticker.next().await;
     }
 }
